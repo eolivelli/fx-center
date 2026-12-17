@@ -46,6 +46,7 @@ import javax.swing.BoxLayout;
 import javax.swing.ListCellRenderer;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComponent;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
@@ -55,7 +56,6 @@ import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
-import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
 import javax.swing.JSlider;
 import javax.swing.JTextField;
@@ -88,10 +88,18 @@ final class MainWindow extends JFrame implements ShowController.Listener {
     private final JLabel nowPlaying = new JLabel(" ");
     private final JLabel status = new JLabel(" ");
     private final JLabel time = new JLabel(" ");
-    private final JProgressBar progress = new JProgressBar(0, 1000);
+    /** Shows where the cue is and, dragged or clicked, jumps there. */
+    private final JSlider seekBar = new JSlider(0, SEEK_STEPS, 0);
+    private static final int SEEK_STEPS = 1000;
+    /** True while the timer moves the slider, so that move is not taken for a jump. */
+    private boolean updatingSeek;
     private final JButton goButton = bigButton("▶  VAI", Theme.GO);
     private final JButton stopButton = bigButton("■  STOP", Theme.STOP);
     private final JButton pauseButton = bigButton("❚❚  PAUSA", Theme.PAUSE);
+    private final JButton haltButton = bigButton("✖  HALT", Theme.HALT);
+    /** Flashes STOP while its fade runs, so it is clear the sound is about to end. */
+    private final Timer stopBlink = new Timer(250, e -> stopButton.setBackground(
+            Theme.STOP.equals(stopButton.getBackground()) ? Theme.STOP_FLASH : Theme.STOP));
     private final JButton docsButton = new JButton("Documenti ▾");
     private final JButton editButton = new JButton("✎ Modifica scaletta");
     private final List<JButton> sourceButtons = new ArrayList<>();
@@ -140,7 +148,7 @@ final class MainWindow extends JFrame implements ShowController.Listener {
             }
         });
         setIconImages(AppIcon.images());
-        setSize(900, 700);
+        setSize(1000, 720);
         setMinimumSize(new Dimension(600, 450));
         setLocationRelativeTo(null);
     }
@@ -295,15 +303,8 @@ final class MainWindow extends JFrame implements ShowController.Listener {
         JPanel progressRow = new JPanel(new BorderLayout(10, 0));
         progressRow.setOpaque(false);
         progressRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-        progress.setPreferredSize(new Dimension(100, 6));
-        // Wrapped, so the bar keeps its thin height instead of the row's.
-        JPanel bar = new JPanel(new java.awt.GridBagLayout());
-        bar.setOpaque(false);
-        java.awt.GridBagConstraints gc = new java.awt.GridBagConstraints();
-        gc.fill = java.awt.GridBagConstraints.HORIZONTAL;
-        gc.weightx = 1;
-        bar.add(progress, gc);
-        progressRow.add(bar, BorderLayout.CENTER);
+        buildSeekBar();
+        progressRow.add(seekBar, BorderLayout.CENTER);
         time.setFont(Theme.font(14f, Font.PLAIN));
         time.setForeground(Theme.TEXT_DIM);
         progressRow.add(time, BorderLayout.EAST);
@@ -312,15 +313,19 @@ final class MainWindow extends JFrame implements ShowController.Listener {
         bottom.add(card);
         bottom.add(Box.createVerticalStrut(10));
 
-        JPanel buttons = new JPanel(new GridLayout(1, 3, 10, 0));
+        JPanel buttons = new JPanel(new GridLayout(1, 4, 10, 0));
         buttons.setOpaque(false);
         buttons.setAlignmentX(Component.LEFT_ALIGNMENT);
         goButton.addActionListener(e -> go());
         stopButton.addActionListener(e -> run(controller::stop));
         pauseButton.addActionListener(e -> run(controller::pauseOrResume));
+        haltButton.addActionListener(e -> run(controller::halt));
+        stopButton.setToolTipText("Sfuma e ferma (Esc); premuto di nuovo mentre sfuma, ferma subito");
+        haltButton.setToolTipText("Ferma subito, senza sfumare (Maiusc+Esc)");
         buttons.add(goButton);
         buttons.add(pauseButton);
         buttons.add(stopButton);
+        buttons.add(haltButton);
         buttons.setMaximumSize(new Dimension(Integer.MAX_VALUE, 90));
         bottom.add(buttons);
         bottom.add(Box.createVerticalStrut(8));
@@ -348,7 +353,21 @@ final class MainWindow extends JFrame implements ShowController.Listener {
         volValue.setForeground(Theme.TEXT_DIM);
         volValue.setPreferredSize(new Dimension(40, volValue.getPreferredSize().height));
         volume.addChangeListener(e -> volValue.setText(volume.getValue() + "%"));
-        volumeRow.add(volValue, BorderLayout.EAST);
+        JCheckBox repeat = new JCheckBox("⟲ Ripeti il brano");
+        repeat.setToolTipText("Quando il brano finisce riparte da capo, finché non togli la spunta o premi STOP");
+        repeat.setFont(Theme.font(13f, Font.PLAIN));
+        repeat.setForeground(Theme.TEXT);
+        repeat.setOpaque(false);
+        repeat.setFocusable(false); // space stays VAI
+        repeat.addActionListener(e -> {
+            controller.setRepeat(repeat.isSelected());
+            changed();
+        });
+        JPanel volumeEast = new JPanel(new BorderLayout(16, 0));
+        volumeEast.setOpaque(false);
+        volumeEast.add(volValue, BorderLayout.WEST);
+        volumeEast.add(repeat, BorderLayout.EAST);
+        volumeRow.add(volumeEast, BorderLayout.EAST);
         volumeRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, volumeRow.getPreferredSize().height));
         bottom.add(volumeRow);
         bottom.add(Box.createVerticalStrut(6));
@@ -359,10 +378,12 @@ final class MainWindow extends JFrame implements ShowController.Listener {
         bottom.add(status);
         root.add(bottom, BorderLayout.SOUTH);
 
-        // Keys that work wherever the focus is: space = GO, escape = STOP, P = pause.
+        // Keys that work wherever the focus is: space = GO, escape = STOP, shift+escape = HALT, P = pause.
         bind(root, KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), "go", this::go);
         bind(root, KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "stop", () -> run(controller::stop));
         bind(root, KeyStroke.getKeyStroke(KeyEvent.VK_P, 0), "pause", () -> run(controller::pauseOrResume));
+        bind(root, KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, InputEvent.SHIFT_DOWN_MASK), "halt",
+                () -> run(controller::halt));
         list.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), "go");
         list.getActionMap().put("go", action(this::go));
         bind(root, KeyStroke.getKeyStroke(KeyEvent.VK_F, InputEvent.CTRL_DOWN_MASK), "search", () -> {
@@ -468,6 +489,34 @@ final class MainWindow extends JFrame implements ShowController.Listener {
         return -1;
     }
 
+    /**
+     * Dragging previews the time; letting go (or a click on the track) jumps
+     * there. Only while a cue is playing or paused.
+     */
+    private void buildSeekBar() {
+        seekBar.setOpaque(false);
+        seekBar.setEnabled(false);
+        seekBar.setFocusable(false); // arrows and space belong to the list and GO
+        seekBar.setToolTipText("Trascina o fai clic per spostarti nel brano");
+        seekBar.putClientProperty("FlatLaf.style", "trackWidth: 6; thumbSize: 14,14;"
+                + " trackValueColor: " + Theme.hex(Theme.ACCENT) + "; thumbColor: " + Theme.hex(Theme.ACCENT));
+        seekBar.addChangeListener(e -> {
+            if (updatingSeek) {
+                return;
+            }
+            long dur = controller.durationMillis();
+            if (dur <= 0) {
+                return;
+            }
+            long to = (long) seekBar.getValue() * dur / SEEK_STEPS;
+            if (seekBar.getValueIsAdjusting()) {
+                time.setText("→ " + clock(to) + " / " + clock(dur));
+            } else {
+                run(() -> controller.seek(to));
+            }
+        });
+    }
+
     private static JButton bigButton(String text, Color bg) {
         JButton b = new JButton(text);
         b.setFont(Theme.font(24f, Font.BOLD));
@@ -491,9 +540,10 @@ final class MainWindow extends JFrame implements ShowController.Listener {
         return b;
     }
 
-    /** The small buttons of the top bar: quiet, so the eye goes to the list and the transport. */
+    /** The buttons of the top bar: quiet, so the eye goes to the list and the transport. */
     private static void styleTool(JButton b) {
-        b.setFont(Theme.font(13f, Font.PLAIN));
+        b.setFont(Theme.font(14f, Font.PLAIN));
+        b.putClientProperty("FlatLaf.style", "margin: 7,12,7,12");
         b.setFocusable(false);
     }
 
@@ -536,8 +586,8 @@ final class MainWindow extends JFrame implements ShowController.Listener {
         clip.addActionListener(e -> editClip());
         JButton cancel = new JButton("Annulla");
         cancel.addActionListener(e -> cancelEditing());
-        saveButton.setFont(Theme.font(13f, Font.BOLD));
-        saveButton.putClientProperty("FlatLaf.style", "background: " + Theme.hex(Theme.ACCENT.darker())
+        saveButton.setFont(Theme.font(14f, Font.BOLD));
+        saveButton.putClientProperty("FlatLaf.style", "margin: 7,12,7,12; background: " + Theme.hex(Theme.ACCENT.darker())
                 + "; foreground: " + Theme.hex(Theme.BG) + "; borderWidth: 0;"
                 + " hoverBackground: " + Theme.hex(Theme.ACCENT) + "; disabledBackground: " + Theme.hex(Theme.RAISED));
         for (JButton x : new JButton[] {up, down, clip, cancel}) {
@@ -882,7 +932,7 @@ final class MainWindow extends JFrame implements ShowController.Listener {
         Cue playing = controller.playingCue();
         switch (state) {
             case PLAYING:
-                nowLabel.setText("IN ONDA");
+                nowLabel.setText(controller.repeat() ? "IN ONDA  ·  IN RIPETIZIONE" : "IN ONDA");
                 nowLabel.setForeground(Theme.ACCENT);
                 nowPlaying.setText("▶  " + playing.title());
                 nowPlaying.setForeground(Theme.ACCENT);
@@ -915,6 +965,16 @@ final class MainWindow extends JFrame implements ShowController.Listener {
         pauseButton.setText(state == ShowController.State.PAUSED ? "▶  RIPRENDI" : "❚❚  PAUSA");
         pauseButton.setEnabled(state == ShowController.State.PLAYING || state == ShowController.State.PAUSED);
         stopButton.setEnabled(state != ShowController.State.IDLE);
+        haltButton.setEnabled(state != ShowController.State.IDLE);
+        if (state == ShowController.State.FADING) {
+            if (!stopBlink.isRunning()) {
+                stopButton.setBackground(Theme.STOP_FLASH);
+                stopBlink.start();
+            }
+        } else if (stopBlink.isRunning()) {
+            stopBlink.stop();
+            stopButton.setBackground(Theme.STOP);
+        }
         goButton.setEnabled(controller.selectedCue() != null);
         updateProgress();
     }
@@ -931,12 +991,23 @@ final class MainWindow extends JFrame implements ShowController.Listener {
     private void updateProgress() {
         long pos = controller.positionMillis();
         long dur = controller.durationMillis();
-        if (controller.state() == ShowController.State.IDLE) {
-            progress.setValue(0);
-            time.setText(" ");
-            return;
+        ShowController.State state = controller.state();
+        seekBar.setEnabled(controller.canSeek() && dur > 0
+                && (state == ShowController.State.PLAYING || state == ShowController.State.PAUSED));
+        if (seekBar.getValueIsAdjusting()) {
+            return; // the technician is dragging: leave the thumb and the preview alone
         }
-        progress.setValue(dur > 0 ? (int) Math.min(1000, pos * 1000 / dur) : 0);
+        updatingSeek = true;
+        try {
+            if (state == ShowController.State.IDLE) {
+                seekBar.setValue(0);
+                time.setText(" ");
+                return;
+            }
+            seekBar.setValue(dur > 0 ? (int) Math.min(SEEK_STEPS, pos * SEEK_STEPS / dur) : 0);
+        } finally {
+            updatingSeek = false;
+        }
         time.setText(clock(pos) + (dur > 0 ? " / " + clock(dur) : ""));
     }
 

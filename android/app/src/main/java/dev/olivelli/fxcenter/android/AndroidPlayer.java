@@ -79,6 +79,20 @@ final class AndroidPlayer implements AudioPlayer {
     }
 
     @Override
+    public boolean canSeek() {
+        return true;
+    }
+
+    /** MediaPlayer keeps its paused or playing state across a seek. */
+    @Override
+    public synchronized void seek(long millis) {
+        if (player != null && prepared) {
+            int to = (int) Math.min(millis, Math.max(0, player.getDuration() - 1));
+            player.seekTo(Math.max(0, to));
+        }
+    }
+
+    @Override
     public synchronized void pause() {
         if (player != null && player.isPlaying()) {
             player.pause();

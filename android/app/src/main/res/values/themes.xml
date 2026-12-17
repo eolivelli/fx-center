@@ -32,10 +32,14 @@
         <item name="android:paddingEnd">10dp</item>
     </style>
 
-    <!-- GO / PAUSA / STOP: deep fills, so three big buttons do not glow. -->
+    <!-- GO / PAUSA / STOP / HALT: deep fills, so the big buttons do not glow. -->
     <style name="Transport" parent="@android:style/Widget.Material.Button">
         <item name="android:textColor">@color/transport_text</item>
         <item name="android:textStyle">bold</item>
         <item name="android:stateListAnimator">@null</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:paddingStart">2dp</item>
+        <item name="android:paddingEnd">2dp</item>
+        <item name="android:lineSpacingMultiplier">0.9</item>
     </style>
 </resources>

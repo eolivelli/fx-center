@@ -44,11 +44,23 @@ public final class ShowController implements AudioPlayer.Listener {
     private double volume = 1.0;
     private long fadeMillis = DEFAULT_FADE_MILLIS;
     private Fade fade;
+    private boolean repeat;
+    /** The file of the playing cue, so a repeat does not go back to the source. */
+    private Path playingFile;
 
     public ShowController(AudioPlayer player, Listener listener) {
         this.player = player;
         this.listener = listener;
         player.setListener(this);
+    }
+
+    /** When on, a cue that ends by itself starts again instead of moving the selection on. */
+    public synchronized void setRepeat(boolean repeat) {
+        this.repeat = repeat;
+    }
+
+    public synchronized boolean repeat() {
+        return repeat;
     }
 
     /** Zero disables the fade: STOP cuts at once. */
@@ -250,6 +262,7 @@ public final class ShowController implements AudioPlayer.Listener {
                     return; // a STOP or another GO happened meanwhile
                 }
                 player.play(file, cue.clip());
+                playingFile = file;
                 state = State.PLAYING;
             }
         } catch (IOException | RuntimeException e) {
@@ -279,6 +292,20 @@ public final class ShowController implements AudioPlayer.Listener {
                 playing = -1;
                 playingCue = null;
             }
+        }
+        listener.changed();
+    }
+
+    /** Stops at once, without a fade, whatever is playing, paused, loading or fading. */
+    public void halt() {
+        synchronized (this) {
+            if (state == State.IDLE) {
+                return;
+            }
+            cutNow();
+            state = State.IDLE;
+            playing = -1;
+            playingCue = null;
         }
         listener.changed();
     }
@@ -347,6 +374,29 @@ public final class ShowController implements AudioPlayer.Listener {
         listener.changed();
     }
 
+    public boolean canSeek() {
+        return player.canSeek();
+    }
+
+    /** Jumps the playing or paused cue to {@code millis}; ignored in any other state. Blocking. */
+    public void seek(long millis) {
+        Cue cue;
+        synchronized (this) {
+            if (state != State.PLAYING && state != State.PAUSED) {
+                return;
+            }
+            cue = playingCue;
+            try {
+                player.seek(Math.max(0, millis));
+            } catch (IOException | RuntimeException e) {
+                listener.error("Non riesco a spostarmi in " + (cue == null ? "questo brano" : cue.fileName())
+                        + ": " + e.getMessage());
+                return;
+            }
+        }
+        listener.changed();
+    }
+
     public synchronized void setVolume(double volume) {
         this.volume = Math.max(0, Math.min(1, volume));
         if (fade == null) {
@@ -367,6 +417,15 @@ public final class ShowController implements AudioPlayer.Listener {
     @Override
     public void finished() {
         synchronized (this) {
+            if (repeat && state == State.PLAYING && playingCue != null && playingFile != null) {
+                try {
+                    player.play(playingFile, playingCue.clip());
+                    listener.changed();
+                    return;
+                } catch (IOException | RuntimeException e) {
+                    listener.error("Non riesco a ripetere " + playingCue.fileName() + ": " + e.getMessage());
+                }
+            }
             int next = playing + 1;
             cutNow(); // the file ended under a fade: drop the fade and restore the volume
             state = State.IDLE;

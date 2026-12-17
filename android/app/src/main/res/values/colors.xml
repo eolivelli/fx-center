@@ -21,6 +21,9 @@
 
     <color name="go">#235a38</color>
     <color name="stop">#7a2925</color>
+    <!-- STOP's other colour while it blinks during the fade. -->
+    <color name="stop_flash">#c9731f</color>
+    <color name="halt">#b02a1f</color>
     <color name="pause">#343a42</color>
     <color name="on_fill">#e6e9ec</color>
 </resources>

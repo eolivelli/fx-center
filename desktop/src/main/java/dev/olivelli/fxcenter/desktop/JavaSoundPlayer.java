@@ -43,7 +43,29 @@ public final class JavaSoundPlayer implements AudioPlayer {
     @Override
     public synchronized void play(Path file, Clip clip) throws IOException {
         stop();
-        Playback p = new Playback(file, clip);
+        Playback p = new Playback(file, clip, 0, false);
+        current = p;
+        p.thread.start();
+    }
+
+    @Override
+    public boolean canSeek() {
+        return true;
+    }
+
+    /**
+     * Opens the file again at the new point before stopping the old playback,
+     * so the jump is a short gap rather than a wait in silence.
+     */
+    @Override
+    public synchronized void seek(long millis) throws IOException {
+        Playback old = current;
+        if (old == null) {
+            return;
+        }
+        long to = old.durationMillis > 0 ? Math.min(millis, old.durationMillis - 1) : millis;
+        Playback p = new Playback(old.file, old.clip, Math.max(0, to), old.isPaused());
+        old.cancel();
         current = p;
         p.thread.start();
     }
@@ -80,7 +102,7 @@ public final class JavaSoundPlayer implements AudioPlayer {
 
     @Override
     public synchronized long positionMillis() {
-        return current == null ? 0 : current.line.getMicrosecondPosition() / 1000;
+        return current == null ? 0 : current.offsetMillis + current.line.getMicrosecondPosition() / 1000;
     }
 
     @Override
@@ -211,21 +233,26 @@ public final class JavaSoundPlayer implements AudioPlayer {
         final long clipBytes;
         final long fadeInBytes;
         final long fadeOutBytes;
+        /** Where in the clip this playback began: non-zero after a seek. */
+        final long offsetMillis;
         final Thread thread;
         private volatile boolean cancelled;
         private boolean paused;
 
-        Playback(Path file, Clip clip) throws IOException {
+        Playback(Path file, Clip clip, long offsetMillis, boolean startPaused) throws IOException {
             this.file = file;
             this.clip = clip;
-            this.in = openPcmAt(file, clip.startMillis());
+            this.offsetMillis = offsetMillis;
+            this.paused = startPaused;
+            long from = clip.startMillis() + offsetMillis;
+            this.in = openPcmAt(file, from);
             AudioFormat format = in.getFormat();
             long bytesPerSecond = (long) format.getFrameRate() * format.getFrameSize();
             int frame = format.getFrameSize();
             clipBytes = clip.hasEnd()
-                    ? (clip.endMillis() - clip.startMillis()) * bytesPerSecond / 1000 / frame * frame : -1;
+                    ? Math.max(0, clip.endMillis() - from) * bytesPerSecond / 1000 / frame * frame : -1;
             // Entering a song mid-phrase clicks; a 20 ms ramp is too short to hear as a fade.
-            fadeInBytes = clip.startMillis() > 0 ? bytesPerSecond / 50 / frame * frame : 0;
+            fadeInBytes = from > 0 ? bytesPerSecond / 50 / frame * frame : 0;
             fadeOutBytes = clip.hasEnd()
                     ? Math.min(clipBytes, Clip.END_FADE_MILLIS * bytesPerSecond / 1000 / frame * frame) : 0;
             try {
@@ -280,6 +307,10 @@ public final class JavaSoundPlayer implements AudioPlayer {
             }
         }
 
+        synchronized boolean isPaused() {
+            return paused;
+        }
+
         synchronized void setPaused(boolean p) {
             paused = p;
             if (p) {
@@ -305,7 +336,11 @@ public final class JavaSoundPlayer implements AudioPlayer {
             boolean completed = false;
             String failure = null;
             try {
-                line.start();
+                synchronized (this) {
+                    if (!paused) {
+                        line.start();
+                    }
+                }
                 int frame = in.getFormat().getFrameSize();
                 byte[] buf = new byte[line.getBufferSize() / 4 / frame * frame];
                 long played = 0;

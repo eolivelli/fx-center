@@ -43,6 +43,9 @@ final class Theme {
     // The transport: filled, but deep, so three big buttons do not glow.
     static final Color GO = new Color(0x235a38);
     static final Color STOP = new Color(0x7a2925);
+    /** STOP's other colour while it blinks during the fade. */
+    static final Color STOP_FLASH = new Color(0xc9731f);
+    static final Color HALT = new Color(0xb02a1f);
     static final Color PAUSE = new Color(0x343a42);
     static final Color ON_FILL = new Color(0xe6e9ec);
 

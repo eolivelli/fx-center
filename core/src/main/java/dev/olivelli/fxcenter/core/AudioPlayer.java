@@ -31,6 +31,18 @@ public interface AudioPlayer {
         play(file);
     }
 
+    /** Whether {@link #seek} works; a player that cannot seek ignores it. */
+    default boolean canSeek() {
+        return false;
+    }
+
+    /**
+     * Jumps the current file to {@code millis} (counted like {@link #positionMillis}),
+     * keeping it paused if it was. A no-op when nothing is loaded.
+     */
+    default void seek(long millis) throws IOException {
+    }
+
     void pause();
 
     void resume();

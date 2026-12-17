@@ -22,9 +22,13 @@ specific to that show except the default folder.
    poi funziona anche senza rete. Premere **Aggiorna** quando qualcuno ha
    aggiunto o cambiato un file nella cartella.
 3. **Durante lo spettacolo:** toccare un brano per selezionarlo, poi **VAI**
-   (sul computer anche la barra spaziatrice). **STOP** ferma (Esc), **PAUSA**
-   mette in pausa (P). Quando un brano finisce l'app seleziona il successivo
-   ma **non** lo fa partire: parte solo al prossimo VAI.
+   (sul computer anche la barra spaziatrice). **STOP** sfuma e ferma (Esc) e
+   lampeggia mentre sfuma; **HALT** ferma subito (Maiusc+Esc); **PAUSA**
+   mette in pausa (P). La barra sotto il titolo mostra dove è il brano:
+   trascinandola o toccandola si salta a quel punto. Con **Ripeti il brano**
+   il brano riparte da capo quando finisce. Altrimenti, quando un brano
+   finisce l'app seleziona il successivo ma **non** lo fa partire: parte solo
+   al prossimo VAI.
 4. **Documenti** apre il copione (Google Doc) e gli altri documenti che stanno
    nella cartella.
 5. I nomi dei file danno l'ordine: `MUS-01 Sigla.mp3`, `MUS-02 …`, `SFX-07 …`.
@@ -97,9 +101,11 @@ the debug APK to the GitHub release. Bump `versionCode`/`versionName` in
 Manual checks on a developer machine (they need a sound card / a display):
 
 ```sh
-java -cp desktop/target/test-classes:desktop/target/fx-center-0.4.2-SNAPSHOT.jar \
+java -cp desktop/target/test-classes:desktop/target/fx-center-0.4.3-SNAPSHOT.jar \
     dev.olivelli.fxcenter.desktop.PlayCheck some.mp3
-java -Dfxcenter.home=/tmp/fxh -jar desktop/target/fx-center-0.4.2-SNAPSHOT.jar
+java -cp desktop/target/test-classes:desktop/target/fx-center-0.4.3-SNAPSHOT.jar \
+    dev.olivelli.fxcenter.desktop.SeekCheck ~/.fx-center out.png
+java -Dfxcenter.home=/tmp/fxh -jar desktop/target/fx-center-0.4.3-SNAPSHOT.jar
 ```
 
 ## Licence

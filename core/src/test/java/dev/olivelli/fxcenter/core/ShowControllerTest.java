@@ -28,6 +28,8 @@ class ShowControllerTest {
             calls.add("play " + file.getFileName());
             current = file;
         }
+        @Override public boolean canSeek() { return true; }
+        @Override public void seek(long ms) { calls.add("seek " + ms); }
         @Override public void pause() { calls.add("pause"); }
         @Override public void resume() { calls.add("resume"); }
         @Override public void stop() { calls.add("stop"); current = null; }
@@ -109,6 +111,45 @@ class ShowControllerTest {
         ctl.go();
         player.listener.finished();
         assertEquals(1, ctl.selectedIndex());
+    }
+
+    @Test
+    void repeatReplaysTheCueUntilTurnedOff() {
+        ctl.setSource(new FakeSource(library("a.mp3", "b.mp3")));
+        ctl.refresh();
+        assertFalse(ctl.repeat(), "off by default");
+        ctl.setRepeat(true);
+        ctl.go();
+        player.calls.clear();
+        player.listener.finished();
+        assertEquals(List.of("play a.mp3"), player.calls);
+        assertEquals(ShowController.State.PLAYING, ctl.state());
+        assertEquals(0, ctl.playingIndex());
+        assertEquals(0, ctl.selectedIndex());
+
+        ctl.setRepeat(false);
+        player.listener.finished();
+        assertEquals(ShowController.State.IDLE, ctl.state());
+        assertEquals(1, ctl.selectedIndex());
+        assertTrue(errors.isEmpty());
+    }
+
+    @Test
+    void seekOnlyWhilePlayingOrPaused() {
+        ctl.setSource(new FakeSource(library("a.mp3")));
+        ctl.refresh();
+        ctl.setFadeMillis(0);
+        ctl.seek(1000);
+        ctl.go();
+        ctl.seek(2000);
+        ctl.pauseOrResume();
+        ctl.seek(-5);
+        assertEquals(ShowController.State.PAUSED, ctl.state(), "a jump keeps the pause");
+        ctl.stop();
+        ctl.seek(3000);
+        assertEquals(List.of("seek 2000", "seek 0"),
+                player.calls.stream().filter(c -> c.startsWith("seek")).collect(java.util.stream.Collectors.toList()));
+        assertTrue(errors.isEmpty());
     }
 
     @Test
@@ -233,6 +274,28 @@ class ShowControllerTest {
         ctl.stop();
         assertEquals(ShowController.State.IDLE, ctl.state());
         assertEquals(1.0, volumesSet().get(volumesSet().size() - 1), 1e-9);
+        Thread.sleep(50);
+        assertEquals(ShowController.State.IDLE, ctl.state(), "the abandoned fade must not come back");
+    }
+
+    @Test
+    void haltCutsAtOnceEvenWhilePlayingOrFading() throws InterruptedException {
+        ctl.setSource(new FakeSource(library("a.mp3")));
+        ctl.refresh();
+        ctl.setVolume(0.8);
+        ctl.setFadeMillis(10_000);
+        ctl.go();
+        ctl.halt();
+        assertEquals(ShowController.State.IDLE, ctl.state());
+        assertEquals(-1, ctl.playingIndex());
+        assertEquals(0, ctl.selectedIndex(), "halt keeps the selection");
+
+        ctl.go();
+        ctl.stop();
+        assertEquals(ShowController.State.FADING, ctl.state());
+        ctl.halt();
+        assertEquals(ShowController.State.IDLE, ctl.state());
+        assertEquals(0.8, volumesSet().get(volumesSet().size() - 1), 1e-9, "volume restored");
         Thread.sleep(50);
         assertEquals(ShowController.State.IDLE, ctl.state(), "the abandoned fade must not come back");
     }

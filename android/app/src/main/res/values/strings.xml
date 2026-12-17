@@ -2,9 +2,12 @@
 <resources>
     <string name="app_name">FX Center</string>
     <string name="go">▶  VAI</string>
-    <string name="stop">■  STOP</string>
-    <string name="pause">❚❚  PAUSA</string>
-    <string name="resume">▶  RIPRENDI</string>
+    <string name="stop">■\nSTOP</string>
+    <string name="halt">✖\nHALT</string>
+    <string name="repeat">⟲ Ripeti il brano</string>
+    <string name="on_air_repeat">IN ONDA  ·  IN RIPETIZIONE</string>
+    <string name="pause">❚❚\nPAUSA</string>
+    <string name="resume">▶\nRIPRENDI</string>
     <string name="refresh">⟳ Aggiorna</string>
     <string name="documents">Documenti</string>
     <string name="drive">Drive…</string>

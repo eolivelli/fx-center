@@ -3,6 +3,7 @@ package dev.olivelli.fxcenter.android;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -14,9 +15,9 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ListView;
-import android.widget.ProgressBar;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -41,7 +42,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * The one screen. Mirrors the desktop window: the list, GO / PAUSA / STOP,
+ * The one screen. Mirrors the desktop window: the list, GO / PAUSA / STOP / HALT,
  * volume, and a small setup row on top. Blocking work runs on {@link #worker};
  * the controller's callbacks are posted to the main thread.
  */
@@ -62,10 +63,26 @@ public final class MainActivity extends Activity implements ShowController.Liste
     private TextView nowPlaying;
     private TextView time;
     private TextView status;
-    private ProgressBar progress;
+    private SeekBar progress;
+    /** True while a finger is on the position bar: the ticker leaves it alone. */
+    private boolean seeking;
     private Button go;
     private Button pause;
     private Button stop;
+    private Button halt;
+    private boolean stopLit;
+
+    /** Flashes STOP while its fade runs, so it is clear the sound is about to end. */
+    private final Runnable stopBlink = new Runnable() {
+        @Override
+        public void run() {
+            stopLit = !stopLit;
+            stop.setBackgroundTintList(stopLit ? ColorStateList.valueOf(getColor(R.color.stop_flash))
+                    : getColorStateList(R.color.stop_tint));
+            main.postDelayed(this, 250);
+        }
+    };
+    private boolean blinking;
 
     private final Runnable ticker = new Runnable() {
         @Override
@@ -104,6 +121,7 @@ public final class MainActivity extends Activity implements ShowController.Liste
         go = findViewById(R.id.go);
         pause = findViewById(R.id.pause);
         stop = findViewById(R.id.stop);
+        halt = findViewById(R.id.halt);
 
         list.setAdapter(adapter);
         list.setOnItemClickListener((parent, view, position, id) -> {
@@ -148,6 +166,36 @@ public final class MainActivity extends Activity implements ShowController.Liste
         go.setOnClickListener(v -> doGo());
         stop.setOnClickListener(v -> run(controller::stop));
         pause.setOnClickListener(v -> run(controller::pauseOrResume));
+        halt.setOnClickListener(v -> run(controller::halt));
+        CheckBox repeat = findViewById(R.id.repeat);
+        repeat.setOnCheckedChangeListener((b, on) -> {
+            controller.setRepeat(on);
+            changed();
+        });
+        progress.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
+                long dur = controller.durationMillis();
+                if (fromUser && dur > 0) {
+                    time.setText("→ " + clock(value * dur / 1000) + " / " + clock(dur));
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar bar) {
+                seeking = true;
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar bar) {
+                seeking = false;
+                long dur = controller.durationMillis();
+                if (dur > 0) {
+                    long to = (long) bar.getProgress() * dur / 1000;
+                    run(() -> controller.seek(to));
+                }
+            }
+        });
         findViewById(R.id.refresh).setOnClickListener(v -> refreshAndDownload());
         findViewById(R.id.drive).setOnClickListener(v -> chooseDriveFolder());
         findViewById(R.id.documents).setOnClickListener(v -> showDocuments());
@@ -178,6 +226,7 @@ public final class MainActivity extends Activity implements ShowController.Liste
     @Override
     protected void onDestroy() {
         main.removeCallbacks(ticker);
+        main.removeCallbacks(stopBlink);
         controller.close();
         worker.shutdownNow();
         super.onDestroy();
@@ -326,7 +375,8 @@ public final class MainActivity extends Activity implements ShowController.Liste
         Cue playing = controller.playingCue();
         switch (state) {
             case PLAYING:
-                now(R.string.on_air, R.color.accent, "▶  " + playing.title(), R.color.accent);
+                now(controller.repeat() ? R.string.on_air_repeat : R.string.on_air, R.color.accent,
+                        "▶  " + playing.title(), R.color.accent);
                 break;
             case PAUSED:
                 now(R.string.paused, R.color.text_dim, "❚❚  " + playing.title(), R.color.text);
@@ -344,6 +394,16 @@ public final class MainActivity extends Activity implements ShowController.Liste
         pause.setText(state == ShowController.State.PAUSED ? R.string.resume : R.string.pause);
         pause.setEnabled(state == ShowController.State.PLAYING || state == ShowController.State.PAUSED);
         stop.setEnabled(state != ShowController.State.IDLE);
+        halt.setEnabled(state != ShowController.State.IDLE);
+        if (state == ShowController.State.FADING && !blinking) {
+            blinking = true;
+            stopLit = false;
+            stopBlink.run();
+        } else if (state != ShowController.State.FADING && blinking) {
+            blinking = false;
+            main.removeCallbacks(stopBlink);
+            stop.setBackgroundTintList(getColorStateList(R.color.stop_tint));
+        }
         go.setEnabled(controller.selectedCue() != null);
         updateProgress();
     }
@@ -379,13 +439,21 @@ public final class MainActivity extends Activity implements ShowController.Liste
     }
 
     private void updateProgress() {
-        if (controller.state() == ShowController.State.IDLE) {
+        ShowController.State state = controller.state();
+        long dur = controller.durationMillis();
+        boolean canSeek = (state == ShowController.State.PLAYING || state == ShowController.State.PAUSED)
+                && controller.canSeek() && dur > 0;
+        progress.setEnabled(canSeek);
+        progress.getThumb().setAlpha(canSeek ? 255 : 0);
+        if (seeking) {
+            return;
+        }
+        if (state == ShowController.State.IDLE) {
             progress.setProgress(0);
             time.setText(" ");
             return;
         }
         long pos = controller.positionMillis();
-        long dur = controller.durationMillis();
         progress.setProgress(dur > 0 ? (int) Math.min(1000, pos * 1000 / dur) : 0);
         time.setText(clock(pos) + (dur > 0 ? " / " + clock(dur) : ""));
     }
